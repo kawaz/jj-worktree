@@ -68,7 +68,7 @@ check-version-bumped: (_check-version-bumped "src/" "Cargo.toml")
 [private]
 [script]
 _check-version-bumped *target_paths:
-    if ! bump-semver vcs diff -q main@origin -- "$@" --excludes 'glob:src/test_util.rs'; then
+    if ! bump-semver vcs diff -q main@origin --excludes 'glob:src/test_util.rs' -- "$@"; then
         bump-semver compare gt Cargo.toml vcs:main@origin
     fi
 
