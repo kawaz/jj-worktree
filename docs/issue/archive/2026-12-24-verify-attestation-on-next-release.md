@@ -1,9 +1,10 @@
 ---
 title: 次のリリースで成果物の attestation を検証する
-status: open
+status: resolved
 category: task
 created: 2026-12-24
 origin: kawaz/bump-semver のセッションから
+close_reason: implemented
 ---
 
 # 次のリリースで成果物の attestation を検証する
@@ -22,3 +23,7 @@ done
 ```
 
 決まりと背景は claude-rules-personal の reference `justfile/release-pipeline` の「成果物の attestation」にある。
+
+## 結果 (2026-12-24)
+
+v0.3.0 で確認した。成果物 12 個が全部検証に通った。macOS のバイナリは Developer ID の署名が付いたまま動く。12 個を同時に検証すると 1 個が一時的に失敗したが、単独でやり直すと通った。
