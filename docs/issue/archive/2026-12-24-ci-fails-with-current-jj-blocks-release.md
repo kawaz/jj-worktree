@@ -1,10 +1,10 @@
 ---
 title: 今の jj ではテストが通らず、CI を待つようにした release が進まない
 status: resolved
-close_reason: implemented
 category: bug
 created: 2026-12-24
 origin: kawaz/bump-semver のセッションから
+close_reason: implemented
 ---
 
 # 今の jj ではテストが通らず、CI を待つようにした release が進まない
