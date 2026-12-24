@@ -37,19 +37,25 @@ fn full_argv(tail: &[String]) -> Vec<String> {
     v
 }
 
-/// Parse workspace names from `jj workspace list` output.
-/// Each line format: "<wsname>: <change-id> <description>"
-fn parse_workspace_names(ws_list_output: &str) -> Vec<String> {
-    ws_list_output
+/// Names of the workspaces known to jj.
+///
+/// Reads them through a template instead of the default output, which is meant
+/// for people: jj 0.48 prints the current one as `default (current): ...`.
+/// `json(name)` keeps names that need quoting (e.g. with spaces) unambiguous.
+fn list_workspace_names(repo_root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let output = jj::run_stdout(
+        Some(repo_root),
+        &["workspace", "list", "-T", r#"json(name) ++ "\n""#],
+    )?;
+    parse_workspace_names(&output)
+}
+
+/// One JSON string per line, as printed by the template in [`list_workspace_names`].
+fn parse_workspace_names(output: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    output
         .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            trimmed.split(':').next().map(|s| s.trim().to_string())
-        })
-        .filter(|name| !name.is_empty())
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| Ok(serde_json::from_str::<String>(line.trim())?))
         .collect()
 }
 
@@ -256,11 +262,7 @@ fn cmd_list(cwd: &Path, args: &[String]) -> Result<(), Box<dyn std::error::Error
     let repo_root =
         jj::find_repo_root(cwd).ok_or("not inside a jj repository (no .jj directory found)")?;
 
-    // Get workspace list from jj
-    let ws_list_output = jj::run_stdout(Some(&repo_root), &["workspace", "list"])?;
-
-    // Parse workspace names: each line starts with "<wsname>: ..."
-    let ws_names = parse_workspace_names(&ws_list_output);
+    let ws_names = list_workspace_names(&repo_root)?;
 
     if ws_names.is_empty() {
         return Ok(());
@@ -601,12 +603,11 @@ pub fn reap_forgotten_workspaces(cwd: &Path, prune_args: &[String]) {
         Some(root) => root,
         None => return,
     };
-    let ws_list_output = match jj::run_stdout(Some(&repo_root), &["workspace", "list"]) {
-        Ok(output) => output,
-        Err(_) => return,
+    let Ok(ws_names) = list_workspace_names(&repo_root) else {
+        return;
     };
     let prune_view = git_prune_view(&repo_root, prune_args);
-    for ws_name in parse_workspace_names(&ws_list_output) {
+    for ws_name in ws_names {
         if PROTECTED_WORKSPACES.contains(&ws_name.as_str()) {
             continue;
         }
@@ -700,8 +701,7 @@ fn find_workspace_name(
     repo_root: &Path,
     target_path: &Path,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let ws_list_output = jj::run_stdout(Some(repo_root), &["workspace", "list"])?;
-    let ws_names = parse_workspace_names(&ws_list_output);
+    let ws_names = list_workspace_names(repo_root)?;
 
     // Try to match by path
     for ws_name in &ws_names {
@@ -992,6 +992,18 @@ mod tests {
     fn parse_add_args_too_many_positionals_errors() {
         let _g = IssueLogGuard::new();
         assert!(parse_add_args(&s(&["a", "b", "c"])).is_err());
+    }
+
+    #[test]
+    fn parse_workspace_names_reads_json_strings() {
+        // Names come back verbatim, including ones jj would quote or escape,
+        // so that they compare equal to PROTECTED_WORKSPACES and can be passed
+        // to `jj workspace forget`.
+        let names = parse_workspace_names("\"default\"\n\"a b\"\n\"q\\\"x\"\n").unwrap();
+        assert_eq!(names, vec!["default", "a b", "q\"x"]);
+        assert!(parse_workspace_names("").unwrap().is_empty());
+        // The default (human) output is not accepted silently.
+        assert!(parse_workspace_names("default (current): . abc\n").is_err());
     }
 
     #[test]
