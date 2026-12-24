@@ -5,9 +5,20 @@ on:
     branches: [main]
     paths:
       - "Cargo.toml"
+  # GitHub release を作る前に失敗した release の再実行用 (release 済みの version は check-version が飛ばす)
+  workflow_dispatch:
 
 jobs:
+  # CI が通った commit だけを release する。
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   check-version:
+    needs: ci
+    # dispatch は任意の branch を指定できるので、未合流のコードを release しないよう main に限る
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.current }}
@@ -30,129 +41,25 @@ jobs:
           fi
           echo "current=${CURRENT_VERSION}" >> $GITHUB_OUTPUT
 
+  # ビルドと attestation は build.yml にある (分離の意味と限界もそちらに書いてある)。
   build-release:
     needs: check-version
     if: needs.check-version.outputs.changed == 'true'
-    name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            cross: true
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-latest
-            cross: true
-          - target: x86_64-apple-darwin
-            os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    secrets:
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
 
-      - name: Install musl tools
-        if: endsWith(matrix.target, '-musl') && !matrix.cross
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-
-      - name: Install cross
-        if: matrix.cross
-        run: cargo install cross --locked
-
-      - name: Build
-        run: |
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release --target ${{ matrix.target }}
-          else
-            cargo build --release --target ${{ matrix.target }}
-          fi
-
-      - name: Import signing certificate (macOS)
-        if: runner.os == 'macOS'
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: |
-          CERTIFICATE_PATH=$RUNNER_TEMP/build_certificate.p12
-          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
-          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
-
-          echo -n "$APPLE_CERTIFICATE_BASE64" | base64 --decode -o $CERTIFICATE_PATH
-
-          security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-
-          security import $CERTIFICATE_PATH -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
-          security list-keychain -d user -s $KEYCHAIN_PATH
-
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-
-      - name: Sign binary (macOS)
-        if: runner.os == 'macOS'
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: |
-          codesign --sign "$APPLE_SIGNING_IDENTITY" \
-            --options runtime \
-            --force \
-            target/${{ matrix.target }}/release/jj-worktree
-
-          echo "Signed binary:"
-          codesign -dv --verbose=2 target/${{ matrix.target }}/release/jj-worktree
-
-      - name: Notarize binary (macOS)
-        if: runner.os == 'macOS'
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          xcrun notarytool store-credentials "notary-profile" \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
-            --keychain $RUNNER_TEMP/app-signing.keychain-db
-
-          cd target/${{ matrix.target }}/release
-          zip notarize.zip jj-worktree
-
-          xcrun notarytool submit notarize.zip \
-            --keychain-profile "notary-profile" \
-            --keychain $RUNNER_TEMP/app-signing.keychain-db \
-            --wait \
-            --timeout 10m
-
-          rm notarize.zip
-          echo "Notarization complete"
-
-      - name: Clean up keychain (macOS)
-        if: always() && runner.os == 'macOS'
-        run: |
-          if [ -f "$RUNNER_TEMP/app-signing.keychain-db" ]; then
-            security delete-keychain $RUNNER_TEMP/app-signing.keychain-db
-          fi
-
-      - name: Package
-        run: |
-          cd target/${{ matrix.target }}/release
-          tar czf ../../../jj-worktree-${{ matrix.target }}.tar.gz jj-worktree
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: jj-worktree-${{ matrix.target }}
-          path: jj-worktree-${{ matrix.target }}.tar.gz
-
+  # attestation まで終わった成果物だけを公開する (build-release は build.yml の attest job の成功を含む)。
+  # 成果物は全部ここで渡し、公開した後に足す step は作らない。
   publish-release:
     needs: [check-version, build-release]
     runs-on: ubuntu-latest
@@ -170,7 +77,7 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           gh release create "v${VERSION}" \
-            jj-worktree-*.tar.gz \
+            jj-worktree-*.tar.gz jj-worktree-*.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --title "v${VERSION}" \
             --target "$COMMIT_SHA" \

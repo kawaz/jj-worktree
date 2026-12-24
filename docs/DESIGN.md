@@ -237,7 +237,11 @@ ensure-clean → test → build → bump Cargo.toml → jj describe + new → ju
   ↓
 GitHub Actions (release.yml) detects Cargo.toml change on main
   ↓
-build for 6 targets → gh release create --target <sha> --generate-notes
+run ci.yml (nothing is released unless it passes)
+  ↓
+build.yml: build for 6 targets (macOS binaries are signed and notarized) → .tar.gz + .sha256 → attestation
+  ↓
+gh release create --target <sha> --generate-notes
   ↓
 auto-create tag v<X.Y.Z>, GitHub Release notes, and homebrew-tap Formula update
 ```

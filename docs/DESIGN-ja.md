@@ -237,7 +237,11 @@ ensure-clean → test → build → Cargo.toml の version 行を bump → jj de
   ↓
 GitHub Actions (release.yml) が main の Cargo.toml 変化を検出
   ↓
-6ターゲットビルド → gh release create --target <sha> --generate-notes
+ci.yml を実行 (通らなければリリースしない)
+  ↓
+build.yml: 6ターゲットビルド (macOS は署名と notarize まで) → .tar.gz と .sha256 → attestation
+  ↓
+gh release create --target <sha> --generate-notes
   ↓
 tag v<X.Y.Z> / GitHub Releases ノート / homebrew-tap Formula を自動作成・更新
 ```

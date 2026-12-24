@@ -59,6 +59,16 @@ brew install kawaz/tap/jj-worktree
 cargo build --release
 ```
 
+### ビルド元の検証
+
+v0.2.4 より後のリリースのアーカイブには、このリポジトリの release workflow がどの commit からビルドしたかを示す [artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) が付いています。[GitHub CLI](https://cli.github.com/) で検証できます:
+
+```bash
+gh attestation verify jj-worktree-x86_64-unknown-linux-gnu.tar.gz --repo kawaz/jj-worktree
+```
+
+検証に通ると exit 0、改変されたファイルや attestation の無いファイルでは 0 以外を返します。attestation はアーカイブそのものに付いているので、展開する前に検証してください (展開した `jj-worktree` のバイナリだけでは検証できません)。証明するのはビルド元だけで、コードが安全かどうかは保証しません。
+
 ## 使い方
 
 ### Claude Code との併用

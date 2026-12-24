@@ -59,6 +59,16 @@ Or build from source:
 cargo build --release
 ```
 
+### Verifying where an archive was built
+
+Archives from releases after v0.2.4 carry an [artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) that records which commit this repository's release workflow built them from. You can verify it with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify jj-worktree-x86_64-unknown-linux-gnu.tar.gz --repo kawaz/jj-worktree
+```
+
+The command exits 0 when verification succeeds, and non-zero for a modified file or a file without an attestation. The attestation covers the archive itself, so verify it before extracting; the extracted `jj-worktree` binary cannot be verified on its own. It proves only where the archive was built, not that the code is safe.
+
 ## Usage
 
 ### With Claude Code
